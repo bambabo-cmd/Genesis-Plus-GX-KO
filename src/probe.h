@@ -16,15 +16,16 @@ void GX_BeforeSwap(int vw,int vh){
  glReadBuffer(GL_BACK);glPixelStorei(GL_PACK_ALIGNMENT,4);glReadPixels(0,0,vw,vh,0x80E0,GL_UNSIGNED_BYTE,b.data());
  bmpWrite(pendingShot,vw,vh,b.data());pendingShot.clear();
 }
-static bool saveFrame(fs::path path){
- if(frame.empty())return false;
- int pitch=(fw*3+3)&~3;Bytes v(pitch*fh);
- for(int j=0;j<fh;++j)for(int i=0;i<fw;++i){
-  auto k=frame[j*fw+i];auto dst=v.data()+(fh-j-1)*pitch+i*3;
+static bool savePixels(fs::path path,const uint16_t* pixels,int w,int h){
+ if(!pixels||w<=0||h<=0)return false;
+ int pitch=(w*3+3)&~3;Bytes v(pitch*h);
+ for(int j=0;j<h;++j)for(int i=0;i<w;++i){
+  auto k=pixels[j*w+i];auto dst=v.data()+(h-j-1)*pitch+i*3;
   dst[0]=(k&31)*255/31;dst[1]=((k>>5)&63)*255/63;dst[2]=(k>>11)*255/31;
  }
- return bmpWrite(path,fw,fh,v.data());
+ return bmpWrite(path,w,h,v.data());
 }
+static bool saveFrame(fs::path path){return !frame.empty()&&savePixels(path,frame.data(),fw,fh);}
 static void directories(){
  error_code ec;
  for(auto n:{L"saves",L"states",L"cache",L"screenshots",L"bios"})fs::create_directories(local/n,ec);

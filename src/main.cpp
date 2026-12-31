@@ -2,6 +2,11 @@
 #include "player.h"
 #include "shader.h"
 #include "probe.h"
+#include "filters.h"
+static int filterMode=0;
+static vector<uint16_t> filtered;
+static bool showMenuAtStart=false;
+static int startFull=-1;
 int keys[12]={VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT,'C','X','Z','V','D','S','A','F'};
 vector<float> paramDefaults;
 static HWND windowHandle;
@@ -13,15 +18,18 @@ static void display(){
  if(frame.empty()||!windowHandle)return;
  RECT r;GetClientRect(windowHandle,&r);int w=r.right,h=r.bottom;
  if(w<2||h<2)return;
- if(glReady){Shader::render(frame.data(),fw,fh,w,h);return;}
+ int sw=fw,sh=fh;
+ const uint16_t *pixels=BasicFilter::apply(filterMode,frame.data(),sw,sh,filtered);
+ bool gg=fw==160&&fh==144; // Use the original console's aspect, regardless of pre-scaling.
+ if(glReady){Shader::render(pixels,sw,sh,w,h,gg);return;}
  struct PackedInfo{BITMAPINFOHEADER b;DWORD m[3];} info={};
- info.b.biSize=sizeof(info.b);info.b.biWidth=fw;info.b.biHeight=-fh;info.b.biPlanes=1;
+ info.b.biSize=sizeof(info.b);info.b.biWidth=sw;info.b.biHeight=-sh;info.b.biPlanes=1;
  info.b.biBitCount=16;info.b.biCompression=BI_BITFIELDS;
  info.m[0]=0xf800;info.m[1]=0x7e0;info.m[2]=31;
- HDC dc=GetDC(windowHandle);float ratio=(fw==160&&fh==144)?10.f/9:4.f/3;
+ HDC dc=GetDC(windowHandle);float ratio=gg?10.f/9:4.f/3;
  int x=min(w,int(h*ratio+.5f)),y=min(h,int(w/ratio+.5f));
  PatBlt(dc,0,0,w,h,BLACKNESS);
- StretchDIBits(dc,(w-x)/2,(h-y)/2,x,y,0,0,fw,fh,frame.data(),(BITMAPINFO*)&info,DIB_RGB_COLORS,SRCCOPY);
+ StretchDIBits(dc,(w-x)/2,(h-y)/2,x,y,0,0,sw,sh,pixels,(BITMAPINFO*)&info,DIB_RGB_COLORS,SRCCOPY);
  ReleaseDC(windowHandle,dc);
 }
 static wstring profile(){return L"Shader_"+shaderFile.stem().wstring();}
@@ -77,8 +85,22 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR,int show){
  wchar_t file[4096];GetModuleFileNameW(NULL,file,4096);root=fs::path(file).parent_path();
  int n=0;auto args=CommandLineToArgvW(GetCommandLineW(),&n);int result=1;
  try{
-  if(n>=4&&!wcscmp(args[1],L"--verify"))result=verify(args[2],args[3],n>4?args[4]:L"idle",n>5?args[5]:L"");
-  else result=desktop(inst,show,n>1?args[1]:L"");
+  if(n>=4&&!wcscmp(args[1],L"--verify")){
+   if(n>6)filterMode=clamp(_wtoi(args[6]),0,BasicFilter::count-1);
+   result=verify(args[2],args[3],n>4?args[4]:L"idle",n>5?args[5]:L"");
+  }else{
+   wstring game;
+   for(int i=1;i<n;++i){
+    wstring a=args[i];
+    if(a==L"--"){if(++i<n)game=args[i];break;}
+    if(a==L"--fullscreen"||a==L"-f")startFull=1;
+    else if(a==L"--windowed")startFull=0;
+    else if(a==L"--show-menu")showMenuAtStart=true;
+    else if(a==L"--hide-menu")showMenuAtStart=false;
+    else if(game.empty())game=a;
+   }
+   result=desktop(inst,show,game);
+  }
  }catch(const exception& e){if(!test)MessageBoxW(nullptr,wide(e.what()).c_str(),appName.c_str(),MB_ICONERROR);}
  LocalFree(args);CoUninitialize();return result;
 }

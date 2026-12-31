@@ -188,7 +188,7 @@ struct Editor {
         if(vk==VK_F4 && msg.message==WM_SYSKEYDOWN) return false;
         if(keyboard && waiting) {
             if(msg.lParam&(1L<<30)) return true;
-            if(vk==VK_BACK||vk==VK_SPACE||vk==VK_TAB||vk==VK_CONTROL||vk==VK_MENU||vk=='M'||vk=='N'||(vk>=VK_F1 && vk<=VK_F12)) {
+            if(vk==VK_BACK||vk==VK_SPACE||vk==VK_PAUSE||vk==VK_TAB||vk==VK_CONTROL||vk==VK_MENU||vk=='M'||vk=='N'||(vk>=VK_F1 && vk<=VK_F12)) {
                 MessageBeep(MB_ICONWARNING); return true;
             }
             if(vk!=VK_ESCAPE) {

@@ -652,11 +652,10 @@ std::vector<Param>& params() {
     empty.clear(); return empty;
 }
 
-void render(const uint16_t* pixels,int w,int h,int vw,int vh) {
+void render(const uint16_t* pixels,int w,int h,int vw,int vh,bool gg) {
     if(!pixels || w<=0 || h<=0 || w>maxDim || h>maxDim || vw<=0 || vh<=0 || !current()) return;
     cleanGL();
     glClear(GL_COLOR_BUFFER_BIT);
-    const bool gg=w==160 && h==144;
     int a=gg?10:4,b=gg?9:3;
     int ow=min(vw,max(1,(vh*a+b/2)/b)),oh=min(vh,max(1,(vw*b+a/2)/a));
     int x=(vw-ow)/2,y=(vh-oh)/2;

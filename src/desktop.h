@@ -1,7 +1,14 @@
 #pragma once
 #include "controls.h"
 static const wchar_t caption[]=L"Genesis Plus GX KO";
-static HMENU mainMenu,videoMenu,recentMenu;
+static HMENU mainMenu,videoMenu,recentMenu,filterMenu;
+static bool altSolo=false,normalMenu=false,normalMax=false,changingMode=false;
+static const wchar_t *filterNames[]={
+ L"필터 끄기 · 원본", L"2배 확대", L"2배 보간",
+ L"주사선", L"주사선 50%", L"주사선 25%",
+ L"보간 + 주사선", L"보간 + 주사선 50%", L"보간 + 주사선 25%", L"2xSaI"
+};
+static_assert(sizeof(filterNames)/sizeof(*filterNames)==BasicFilter::count);
 static vector<fs::path> effects;
 static vector<wstring> recent;
 static RECT normalPos{},openBox{},recentBox{};
@@ -10,7 +17,7 @@ static wstring note;
 static ULONGLONG noteUntil=0;
 enum Command {OPEN=101,CLOSE_GAME,QUIT,BIOS,RECENT_CLEAN,PAUSE,RESET,NEXT,SPEED,SLOW,REWIND,MUTE,SAVE,LOAD,
  SHOTS,OPEN_SAVE,OPEN_SHOTS,FULLSCREEN,SIZE2,SIZE3,SIZE4,NO_SHADER,CUSTOM_SHADER,REFRESH,PARAMS,RENDER,KEYS,ABOUT,
- SLOT0=201,RECENT0=251,PRESET0=400};
+ MENUBAR,FILTER0=170,SLOT0=201,RECENT0=251,PRESET0=400};
 static void title(wstring message=L""){
  if(!message.empty()){note=message;noteUntil=GetTickCount64()+2300;}
  wstring t=caption;
@@ -73,7 +80,7 @@ static void recentList(){
 }
 static void scan(){
  while(GetMenuItemCount(videoMenu)>0)DeleteMenu(videoMenu,0,MF_BYPOSITION);
- item(videoMenu,NO_SHADER,L"원본 픽셀");effects.clear();
+ item(videoMenu,NO_SHADER,L"셰이더 끄기");effects.clear();
  error_code ec;auto d=root/L"shaders";
  for(auto it=fs::recursive_directory_iterator(d,fs::directory_options::skip_permission_denied,ec);
      !ec&&it!=fs::recursive_directory_iterator()&&effects.size()<1000;it.increment(ec)){
@@ -97,43 +104,124 @@ static void menus(){
  item(e,SPEED,L"3배속 고정\tF2");item(e,SLOW,L"느리게\tF3");item(e,REWIND,L"되감기 사용\tBackspace 길게");item(e,MUTE,L"음소거\tM");
  HMENU st=sub(mainMenu,L"저장(&S)");item(st,SAVE,L"현재 상태 저장\tF5");item(st,LOAD,L"저장 상태 불러오기\tF8");line(st);
  for(int j=0;j<10;j++)item(st,SLOT0+j,L"슬롯 "+to_wstring(j));
- HMENU v=sub(mainMenu,L"화면(&V)");item(v,FULLSCREEN,L"전체 화면\tF11");item(v,SIZE2,L"작은 창   640 × 480");item(v,SIZE3,L"기본 창   960 × 720");item(v,SIZE4,L"큰 창   1280 × 960");line(v);
+ HMENU v=sub(mainMenu,L"화면(&V)");item(v,MENUBAR,L"메뉴 표시 / 숨기기\tAlt · Esc · 우클릭");item(v,FULLSCREEN,L"전체 화면\tAlt+Enter · F11");line(v);item(v,SIZE2,L"작은 창   640 × 480");item(v,SIZE3,L"기본 창   960 × 720");item(v,SIZE4,L"큰 창   1280 × 960");line(v);
  item(v,SHOTS,L"화면 캡처\tF12");
+ filterMenu=sub(mainMenu,L"필터(&T)");
+ for(int i=0;i<BasicFilter::count;i++){
+  if(i==3||i==6||i==9)line(filterMenu);
+  item(filterMenu,FILTER0+i,filterNames[i]);
+ }
  videoMenu=sub(mainMenu,L"셰이더(&H)");scan();
  HMENU inputMenu=sub(mainMenu,L"입력(&I)");item(inputMenu,KEYS,L"키보드 설정…");item(inputMenu,ABOUT,L"버튼 안내 및 프로그램 정보");
- SetMenu(windowHandle,mainMenu);
+ if(showMenuAtStart)SetMenu(windowHandle,mainMenu);
 }
 static void updateMenu(){
  auto mark=[](int id,bool v){CheckMenuItem(mainMenu,id,MF_BYCOMMAND|(v?MF_CHECKED:MF_UNCHECKED));};
  for(int j=0;j<10;j++)mark(SLOT0+j,slot==j);
- mark(PAUSE,pauseGame);mark(REWIND,rewindEnabled);mark(SPEED,stickyFast);mark(SLOW,stickySlow);mark(MUTE,mute);mark(NO_SHADER,shaderFile.empty());mark(FULLSCREEN,full);
+ mark(PAUSE,pauseGame);mark(REWIND,rewindEnabled);mark(SPEED,stickyFast);mark(SLOW,stickySlow);mark(MUTE,mute);mark(NO_SHADER,shaderFile.empty());mark(FULLSCREEN,full);mark(MENUBAR,GetMenu(windowHandle)==mainMenu);
+ CheckMenuRadioItem(filterMenu,FILTER0,FILTER0+BasicFilter::count-1,FILTER0+filterMode,MF_BYCOMMAND);
  for(size_t j=0;j<effects.size();++j)mark(PRESET0+j,effects[j]==shaderFile);
  EnableMenuItem(videoMenu,PARAMS,MF_BYCOMMAND|(!Shader::params().empty()?MF_ENABLED:MF_GRAYED));
  for(int k:{CLOSE_GAME,SAVE,LOAD,PAUSE,RESET,NEXT,SHOTS})EnableMenuItem(mainMenu,k,MF_BYCOMMAND|(loaded?MF_ENABLED:MF_GRAYED));
 }
-static void fullscreen(){
- if(!full){
-  GetWindowRect(windowHandle,&normalPos);MONITORINFO mi={sizeof mi};
-  GetMonitorInfoW(MonitorFromWindow(windowHandle,MONITOR_DEFAULTTONEAREST),&mi);auto r=mi.rcMonitor;
-  full=true;SetMenu(windowHandle,NULL);SetWindowLongPtrW(windowHandle,GWL_STYLE,WS_POPUP|WS_VISIBLE);
-  SetWindowPos(windowHandle,HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_FRAMECHANGED);
- }else{
-  full=false;SetWindowLongPtrW(windowHandle,GWL_STYLE,WS_OVERLAPPEDWINDOW|WS_VISIBLE);SetMenu(windowHandle,mainMenu);
-  auto r=normalPos;SetWindowPos(windowHandle,NULL,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_FRAMECHANGED|SWP_NOZORDER);
+static bool otherModifier(){
+ for(int k:{VK_SHIFT,VK_CONTROL,VK_LWIN,VK_RWIN})if(GetKeyState(k)&0x8000)return true;
+ return false;
+}
+static MONITORINFO monitorInfo(const RECT* preferred=nullptr){
+ HMONITOR monitor=preferred?MonitorFromRect(preferred,MONITOR_DEFAULTTONEAREST)
+                           :MonitorFromWindow(windowHandle,MONITOR_DEFAULTTONEAREST);
+ MONITORINFO m{sizeof m};
+ if(!GetMonitorInfoW(monitor,&m)){
+  m.rcMonitor={0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN)};
+  m.rcWork=m.rcMonitor;
  }
+ return m;
+}
+static void rememberWindow(){
+ if(!windowHandle||changingMode||full||IsIconic(windowHandle)||IsZoomed(windowHandle))return;
+ GetWindowRect(windowHandle,&normalPos);
+ normalMenu=GetMenu(windowHandle)!=nullptr;
+}
+static void placeWindow(RECT r){
+ const RECT a=monitorInfo(&r).rcWork;
+ LONG w=min(r.right-r.left,a.right-a.left),h=min(r.bottom-r.top,a.bottom-a.top);
+ SetWindowPos(windowHandle,nullptr,clamp(r.left,a.left,a.right-w),clamp(r.top,a.top,a.bottom-h),
+              w,h,SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+ rememberWindow();
+}
+static void coverMonitor(){
+ auto r=monitorInfo().rcMonitor;
+ SetWindowPos(windowHandle,HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE|SWP_FRAMECHANGED);
+}
+static void toggleMenu(){
+ RECT oldClient{},client{},r{};
+ GetWindowRect(windowHandle,&r);GetClientRect(windowHandle,&oldClient);
+ const bool visible=GetMenu(windowHandle)!=nullptr;
+ if(!SetMenu(windowHandle,visible?nullptr:mainMenu))return;
+ DrawMenuBar(windowHandle);
+ if(!full&&!IsZoomed(windowHandle)&&!IsIconic(windowHandle)){
+  GetClientRect(windowHandle,&client);
+  r.bottom+=oldClient.bottom-client.bottom;
+  placeWindow(r);
+ }
+ if(!full)normalMenu=!visible;
+ redrawPending=true;InvalidateRect(windowHandle,nullptr,FALSE);
+}
+static void fullscreen(){
+ changingMode=true;
+ LONG_PTR style=GetWindowLongPtrW(windowHandle,GWL_STYLE);
+ if(!full){
+  normalMax=IsZoomed(windowHandle)!=FALSE;
+  if(normalMax)ShowWindow(windowHandle,SW_RESTORE);
+  GetWindowRect(windowHandle,&normalPos);
+  normalMenu=GetMenu(windowHandle)!=nullptr;
+  full=true;
+  SetMenu(windowHandle,nullptr);
+  SetWindowLongPtrW(windowHandle,GWL_STYLE,(style&~(WS_OVERLAPPEDWINDOW|WS_MAXIMIZE))|WS_POPUP);
+  coverMonitor();
+ }else{
+  full=false;
+  SetWindowLongPtrW(windowHandle,GWL_STYLE,(style&~WS_POPUP)|WS_OVERLAPPEDWINDOW);
+  SetMenu(windowHandle,normalMenu?mainMenu:nullptr);
+  placeWindow(normalPos);
+  if(normalMax)ShowWindow(windowHandle,SW_MAXIMIZE);
+ }
+ changingMode=false;
+ DrawMenuBar(windowHandle);redrawPending=true;InvalidateRect(windowHandle,nullptr,FALSE);
+}
+static RECT outerSize(int w,int h,bool menu){
+ RECT r{0,0,w,h};AdjustWindowRectEx(&r,WS_OVERLAPPEDWINDOW,menu,WS_EX_ACCEPTFILES);
+ return {0,0,r.right-r.left,r.bottom-r.top};
 }
 static void fit(int scale){
  if(full)fullscreen();
- RECT r{0,0,320*scale,240*scale};AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,TRUE);
- int w=r.right-r.left,h=r.bottom-r.top;RECT a;SystemParametersInfoW(SPI_GETWORKAREA,0,&a,0);
- w=min(w,int(a.right-a.left));h=min(h,int(a.bottom-a.top));
- SetWindowPos(windowHandle,NULL,(a.left+a.right-w)/2,(a.top+a.bottom-h)/2,w,h,SWP_NOZORDER);
+ if(IsZoomed(windowHandle))ShowWindow(windowHandle,SW_RESTORE);
+ RECT r=outerSize(320*scale,240*scale,GetMenu(windowHandle)!=nullptr);
+ auto a=monitorInfo().rcWork;
+ OffsetRect(&r,(a.left+a.right-r.right)/2,(a.top+a.bottom-r.bottom)/2);placeWindow(r);
+}
+static void saveWindow(){
+ rememberWindow();
+ RECT trim=outerSize(0,0,normalMenu);
+ auto store=[](const wchar_t *key,int value){setp(L"Window",key,to_wstring(value));};
+ store(L"x",normalPos.left);store(L"y",normalPos.top);
+ store(L"width",normalPos.right-normalPos.left-trim.right);
+ store(L"height",normalPos.bottom-normalPos.top-trim.bottom);
+ store(L"fullscreen",full);
+}
+static void restoreWindow(){
+ int w=num(L"Window",L"width",0),h=num(L"Window",L"height",0);
+ if(w<320||h<240||w>32768||h>32768){fit(3);return;}
+ RECT r=outerSize(w,h,showMenuAtStart);
+ OffsetRect(&r,clamp(num(L"Window",L"x",0),-100000,100000),clamp(num(L"Window",L"y",0),-100000,100000));
+ placeWindow(r);
 }
 static void chooseShader(fs::path file,bool startup=false){
  if(!glStarted){glStarted=true;glReady=Shader::init(windowHandle);}
  if(!applyShader(file)){
   if(!startup)warn(glReady?L"셰이더를 불러오지 못했습니다.\n"+lastError:L"OpenGL을 사용할 수 없습니다.");
-  else {if(glReady)applyShader({});title(L"셰이더를 쓸 수 없어 원본 화면으로 전환했습니다");}
+  else {if(glReady)applyShader({});title(L"셰이더를 불러올 수 없어 셰이더만 껐습니다");}
   return;
  }
  if(!startup){
@@ -158,6 +246,11 @@ static void openGame(const wstring& name){
  setp(L"General",L"romdir",path.parent_path().wstring());
 }
 static void command(int id){
+ if(id>=FILTER0&&id<FILTER0+BasicFilter::count){
+  filterMode=id-FILTER0;
+  setp(L"Video",L"filter",to_wstring(filterMode));
+  updateMenu();display();title(filterNames[filterMode]);return;
+ }
  if(id>=RECENT0&&id<RECENT0+(int)recent.size()){openGame(recent[id-RECENT0]);return;}
  if(id>=PRESET0&&id<PRESET0+(int)effects.size()){chooseShader(effects[id-PRESET0]);return;}
  if(id>=SLOT0&&id<SLOT0+10){slot=id-SLOT0;title(L"슬롯 "+to_wstring(slot));return;}
@@ -179,8 +272,14 @@ static void command(int id){
  case LOAD:if(loaded){bool ok=loadSlot();if(ok){pauseGame=false;stepOnce=false;}title(ok?L"불러옴 · 슬롯 "+to_wstring(slot):L"저장 상태가 없거나 형식이 다릅니다");}break;
  case SHOTS:if(!frame.empty()){
   auto name=local/L"screenshots"/(content.stem().wstring()+L"_"+to_wstring(chrono::system_clock::now().time_since_epoch().count())+L".bmp");
-  if(glReady){pendingShot=name;display();}else saveFrame(name);
+  if(glReady){pendingShot=name;display();}
+  else{
+   int sw=fw,sh=fh;
+   auto pixels=BasicFilter::apply(filterMode,frame.data(),sw,sh,filtered);
+   savePixels(name,pixels,sw,sh);
+  }
   title(fs::exists(name)?L"화면 캡처 저장":L"화면 캡처 실패");}break;
+ case MENUBAR:toggleMenu();break;
  case FULLSCREEN:fullscreen();break;
  case SIZE2:case SIZE3:case SIZE4:fit(id-SIZE2+2);break;
  case NO_SHADER:chooseShader({});break;
@@ -192,9 +291,9 @@ static void command(int id){
   for(auto &p:Shader::params())setp(profile(),wide(p.id),to_wstring(p.value));display();break;
  case KEYS:CtrlUI::showKeys(windowHandle);for(int i=0;i<12;++i)setp(L"Keys",to_wstring(i),to_wstring(keys[i]));break;
  case ABOUT:MessageBoxW(windowHandle,
- L"Genesis Plus GX KO   1.0  ·  Windows x86\n\n메가드라이브 · 게임기어 · 마스터 시스템 · 메가 CD\n\n"
+ L"Genesis Plus GX KO   1.1.0  ·  Windows x86\n\n메가드라이브 · 게임기어 · 마스터 시스템 · 메가 CD\n\n"
  L"키보드 기본값    방향키  /  A·B·C = C·X·Z  /  시작 = V\nXInput 패드    X·A·B  /  시작 = Start  /  최대 2인\n"
- L"Tab 길게    3배속        Backspace 길게    되감기\nF4    셰이더 조절        F11    전체 화면        Esc    창으로\n\n"
+ L"Tab 길게    3배속        Backspace 길게    되감기\nAlt · Esc · 우클릭    메뉴 표시 / 숨기기\nAlt+Enter · F11    전체 화면 전환        F4    셰이더 조절\n\n"
  L"Genesis Plus GX © Charles MacDonald, Eke-Eke 외\nReal CRT Phosphor · 건군 (gunkun)\n비상업적 이용 전용 · 동봉한 라이선스 참조",caption,MB_OK);break;
  }
 }
@@ -226,33 +325,64 @@ static void home(HWND hwnd,HDC target){
   label(L"최근 게임",c-dw/2+16,v+118,88,48,14,700,mint,DT_LEFT);
   label(fs::path(recent[0]).filename().wstring(),c-dw/2+105,v+118,dw-120,48,15,400,white,DT_LEFT);
  }
+ if(h>415)label(L"우클릭 · Alt · Esc   메뉴 표시/숨기기      |      Alt+Enter · F11   전체 화면",0,h-48,w,24,14,400,dim);
  BitBlt(target,0,0,w,h,dc,0,0,SRCCOPY);SelectObject(dc,prior);DeleteObject(page);DeleteDC(dc);
 }
 static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
  switch(msg){
- case WM_CLOSE:if(!unload()){warn(lastError);return 0;}if(glStarted)Shader::close();DestroyWindow(hwnd);return 0;
- case WM_DESTROY:PostQuitMessage(0);return 0;
+ case WM_CLOSE:
+  if(!unload()){warn(lastError);return 0;}
+  saveWindow();if(glStarted)Shader::close();DestroyWindow(hwnd);return 0;
+ case WM_DESTROY:
+  if(mainMenu&&!GetMenu(hwnd))DestroyMenu(mainMenu);
+  mainMenu=nullptr;PostQuitMessage(0);return 0;
  case WM_QUERYENDSESSION:return flushSave()||writeBlocked;
  case WM_GETMINMAXINFO:((MINMAXINFO*)l)->ptMinTrackSize=POINT{530,440};return 0;
  case WM_ERASEBKGND:return 1;
  case WM_PAINT:{PAINTSTRUCT p;auto dc=BeginPaint(hwnd,&p);if(frame.empty())home(hwnd,dc);else redrawPending=true;EndPaint(hwnd,&p);return 0;}
- case WM_SIZE:redrawPending=true;break;
+ case WM_SIZE:redrawPending=true;rememberWindow();break;
+ case WM_MOVE:rememberWindow();break;
+ case WM_DISPLAYCHANGE:if(full&&!IsIconic(hwnd))coverMonitor();break;
+ case WM_KILLFOCUS:case WM_CANCELMODE:altSolo=false;break;
+ case WM_RBUTTONDOWN:altSolo=false;command(MENUBAR);return 0;
+ case WM_RBUTTONUP:return 0;
  case WM_INITMENU:if(mainMenu)updateMenu();break;
- case WM_ENTERMENULOOP:inMenu=true;break;
+ case WM_ENTERMENULOOP:altSolo=false;inMenu=true;break;
  case WM_EXITMENULOOP:inMenu=false;break;
- case WM_ACTIVATEAPP:focused=w!=0;if(!focused&&loaded)flushSave();break;
+ case WM_ACTIVATEAPP:focused=w!=0;altSolo=false;if(!focused&&loaded)flushSave();break;
  case WM_COMMAND:command(LOWORD(w));return 0;
+ case WM_LBUTTONDOWN:altSolo=false;break;
  case WM_LBUTTONUP:if(!loaded){POINT p{LOWORD(l),HIWORD(l)};
   if(PtInRect(&openBox,p))command(OPEN);else if(PtInRect(&recentBox,p)&&!recent.empty())command(RECENT0);}return 0;
  case WM_LBUTTONDBLCLK:if(loaded)command(FULLSCREEN);return 0;
  case WM_DROPFILES:{HDROP d=(HDROP)w;wchar_t n[4096];auto len=DragQueryFileW(d,0,n,4096);DragFinish(d);
   if(len){wstring e=fs::path(n).extension().wstring();if(!_wcsicmp(e.c_str(),L".glslp")||!_wcsicmp(e.c_str(),L".slangp")||!_wcsicmp(e.c_str(),L".slang")||!_wcsicmp(e.c_str(),L".glsl"))chooseShader(n);else openGame(n);}return 0;}
- case WM_KEYDOWN:
+ case WM_SYSCHAR:if(w==VK_RETURN)return 0;break;
+ case WM_SYSKEYUP:case WM_KEYUP:
+  if(w==VK_MENU){
+   const bool toggle=altSolo;altSolo=false;
+   if(toggle&&!inMenu)command(MENUBAR);
+   return 0;
+  }
+  break;
+ case WM_SYSKEYDOWN:case WM_KEYDOWN:
+  if(w==VK_MENU){
+   if(!(l&(1u<<30)))altSolo=!otherModifier()&&!inMenu;
+   return 0;
+  }
+  altSolo=false;
+  if(msg==WM_SYSKEYDOWN){
+   if(w==VK_RETURN&&(l&(1u<<29))&&!otherModifier()){
+    if(!(l&(1u<<30)))command(FULLSCREEN);
+    return 0;
+   }
+   break; // keep Alt+F4, Alt+Space and menu mnemonics
+  }
   if(l&(1u<<30))return 0;
-  if(w==VK_ESCAPE&&full){fullscreen();return 0;}
+  if(w==VK_ESCAPE&&!otherModifier()&&!(GetKeyState(VK_MENU)&0x8000)){command(MENUBAR);return 0;}
   if(down(VK_CONTROL)){if(w=='O')command(OPEN);if(w=='W')command(CLOSE_GAME);if(w=='R')command(RESET);return 0;}
   switch(w){
-  case VK_SPACE:command(PAUSE);break;case VK_F2:command(SPEED);break;case VK_F3:command(SLOW);break;
+  case VK_PAUSE:case VK_SPACE:command(PAUSE);break;case VK_F2:command(SPEED);break;case VK_F3:command(SLOW);break;
   case VK_F4:command(PARAMS);break;case VK_F5:command(SAVE);break;case VK_F8:command(LOAD);break;
   case VK_F11:command(FULLSCREEN);break;case VK_F12:command(SHOTS);break;
   case 'N':command(NEXT);break;case 'M':command(MUTE);break;
@@ -272,6 +402,7 @@ static int desktop(HINSTANCE inst,int show,wstring initial){
  if(!core.connect()){warn(L"genesis_plus_gx_libretro.dll을 불러오지 못했습니다. ZIP 전체를 한 폴더에 풀어 주세요.");return 3;}
  for(int i=0;i<10;i++){auto v=pref(L"Recent",to_wstring(i));if(!v.empty())recent.push_back(v);}
  for(int i=0;i<12;i++)keys[i]=num(L"Keys",to_wstring(i),keys[i]);
+ filterMode=clamp(num(L"Video",L"filter",0),0,BasicFilter::count-1);
  mute=num(L"General",L"mute",0);rewindEnabled=num(L"General",L"rewind",1);
  INITCOMMONCONTROLSEX ic={sizeof ic,ICC_STANDARD_CLASSES|ICC_BAR_CLASSES};InitCommonControlsEx(&ic);
  WNDCLASSW wc={};wc.lpszClassName=L"GenesisPlusGXKO";wc.lpfnWndProc=proc;
@@ -281,7 +412,13 @@ static int desktop(HINSTANCE inst,int show,wstring initial){
  windowHandle=CreateWindowExW(WS_EX_ACCEPTFILES,wc.lpszClassName,caption,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
  CW_USEDEFAULT,CW_USEDEFAULT,960,720,NULL,NULL,inst,NULL);
  if(!windowHandle)return 4;
- menus();fit(3);title();ShowWindow(windowHandle,show);UpdateWindow(windowHandle);
+ menus();restoreWindow();title(showMenuAtStart?L"":L"우클릭 · Alt · Esc로 메뉴 표시");
+ if(startFull<0?num(L"Window",L"fullscreen",0):startFull){
+  fullscreen();
+  if(showMenuAtStart)toggleMenu();
+  if(show==SW_SHOWMAXIMIZED)show=SW_SHOWNORMAL;
+ }
+ ShowWindow(windowHandle,show);UpdateWindow(windowHandle);
  if(!initial.empty())openGame(initial);
  timeBeginPeriod(1);auto due=Clock::now();
  for(;;){

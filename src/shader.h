@@ -15,6 +15,6 @@ struct Param {
 bool init(HWND);
 bool load(const std::wstring& file, std::string& error);
 std::vector<Param>& params();
-void render(const uint16_t* pixels, int w, int h, int vw, int vh);
+void render(const uint16_t* pixels, int w, int h, int vw, int vh, bool gg);
 void close();
 }
