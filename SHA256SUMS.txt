@@ -1,0 +1,2 @@
+9551509f00f202c5249ccaa29c141fb1b13892abfc3f3b84040d7ccd86736405  GenesisPlusGX-KO-1.0.0-Windows-x86.zip
+2e26f4f9839d1643653631da42bf8e3e9ceedd402a31afa5cfb4d4c5de44ebde  GenesisPlusGX-KO-1.0.0-Source.zip
